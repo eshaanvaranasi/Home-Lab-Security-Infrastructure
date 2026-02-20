@@ -1,0 +1,236 @@
+services:
+  dockpeek:
+    image: ghcr.io/dockpeek/dockpeek:${DOCKPEEK_VERSION:-latest}
+    container_name: dockpeek
+    restart: unless-stopped
+    environment:
+      - SECRET_KEY=${DOCKPEEK_SECRET_KEY}
+      - USERNAME=${DOCKPEEK_USERNAME:-admin}
+      - PASSWORD=${DOCKPEEK_PASSWORD}
+      - TRAEFIK_LABELS=true
+      - TAGS=true
+      - DOCKER_HOST=tcp://dockpeek-socket-proxy:2375
+    expose:
+      - "8000"
+    labels:
+      - "diun.enable=true"
+      - "traefik.enable=true"
+      - "traefik.docker.network=main"
+      - "traefik.http.routers.dockpeek.entrypoints=http"
+      - "traefik.http.routers.dockpeek.rule=Host(`docker.${DOMAIN}`)"
+      - "traefik.http.middlewares.dockpeek-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.dockpeek.middlewares=dockpeek-https-redirect"
+      - "traefik.http.routers.dockpeek-secure.entrypoints=https"
+      - "traefik.http.routers.dockpeek-secure.rule=Host(`docker.${DOMAIN}`)"
+      - "traefik.http.routers.dockpeek-secure.tls=true"
+      - "traefik.http.routers.dockpeek-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.dockpeek-secure.service=dockpeek"
+      - "traefik.http.services.dockpeek.loadbalancer.server.port=8000"
+      - "traefik.http.routers.dockpeek-secure.middlewares=authelia@file"
+    depends_on:
+      - dockpeek-socket-proxy
+    networks:
+      - main
+
+  dockpeek-socket-proxy:
+    image: lscr.io/linuxserver/socket-proxy:${SOCKET_PROXY_VERSION:-latest}
+    container_name: dockpeek-socket-proxy
+    restart: unless-stopped
+    environment:
+      - CONTAINERS=1
+      - IMAGES=1
+      - PING=1
+      - VERSION=1
+      - INFO=1
+      - POST=1
+      - ALLOW_START=1
+      - ALLOW_STOP=1
+      - ALLOW_RESTARTS=1
+      - NETWORKS=1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs:
+      - /run
+    labels:
+      - "diun.enable=true"
+    networks:
+      - main
+  # ============================================================================
+  # GIT VERSION CONTROL
+  # ============================================================================
+  gitea:
+    image: gitea/gitea:${GITEA_VERSION:-1.22}
+    container_name: gitea
+    restart: unless-stopped
+    environment:
+      - USER_UID=1000
+      - USER_GID=1000
+      - GITEA__database__DB_TYPE=postgres
+      - GITEA__database__HOST=gitea-db:5432
+      - GITEA__database__NAME=gitea
+      - GITEA__database__USER=gitea
+      - GITEA__database__PASSWD=${GITEA_DB_PASSWORD}
+      - GITEA__server__DOMAIN=git.${DOMAIN}
+      - GITEA__server__SSH_DOMAIN=git.${DOMAIN}
+      - GITEA__server__ROOT_URL=https://git.${DOMAIN}/
+      - GITEA__server__DISABLE_SSH=false
+      - GITEA__server__SSH_PORT=2222
+      - GITEA__service__DISABLE_REGISTRATION=false
+    volumes:
+      - /data/gitea/data:/data
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    ports:
+      - "2222:22"
+    expose:
+      - "3000"
+    labels:
+      - "diun.enable=true"
+      - "traefik.enable=true"
+      - "traefik.docker.network=main"
+      - "traefik.http.routers.gitea.entrypoints=http"
+      - "traefik.http.routers.gitea.rule=Host(`git.${DOMAIN}`)"
+      - "traefik.http.middlewares.gitea-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.gitea.middlewares=gitea-https-redirect"
+      - "traefik.http.routers.gitea-secure.entrypoints=https"
+      - "traefik.http.routers.gitea-secure.rule=Host(`git.${DOMAIN}`)"
+      - "traefik.http.routers.gitea-secure.tls=true"
+      - "traefik.http.routers.gitea-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.gitea-secure.service=gitea"
+      - "traefik.http.services.gitea.loadbalancer.server.port=3000"
+    depends_on:
+      - gitea-db
+    networks:
+      - main
+
+  gitea-db:
+    image: postgres:${POSTGRES_GITEA_VERSION:-16-alpine}
+    container_name: gitea-db
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=gitea
+      - POSTGRES_PASSWORD=${GITEA_DB_PASSWORD}
+      - POSTGRES_DB=gitea
+    volumes:
+      - /data/gitea/postgres:/var/lib/postgresql/data
+    labels:
+      - "diun.enable=false"
+    networks:
+      - main
+
+  # ============================================================================
+  # SECRET MANAGEMENT
+  # ============================================================================
+  infisical:
+    image: infisical/infisical:${INFISICAL_VERSION:-latest-postgres}
+    container_name: infisical
+    restart: unless-stopped
+    environment:
+      - ENCRYPTION_KEY=${INFISICAL_ENCRYPTION_KEY}
+      - AUTH_SECRET=${INFISICAL_AUTH_SECRET}
+      - DB_CONNECTION_URI=postgresql://${INFISICAL_DB_USER:-infisical}:${INFISICAL_DB_PASSWORD}@infisical-db:5432/infisical
+      - REDIS_URL=redis://infisical-redis:6379
+      - SITE_URL=https://secrets.${DOMAIN}
+      - TELEMETRY_ENABLED=false
+      - SMTP_HOST=smtp.gmail.com
+      - SMTP_USERNAME=eshaanvaranasi@gmail.com 
+      - SMTP_PASSWORD=${INFISICAL_APP_PASSWORD} # your password
+      - SMTP_PORT=587
+      - SMTP_FROM_ADDRESS=infisical@biryani.work
+      - SMTP_FROM_NAME=Infisical
+
+    expose:
+      - "8080"
+    labels:
+      - "diun.enable=true"
+      - "traefik.enable=true"
+      - "traefik.docker.network=main"
+      - "traefik.http.routers.infisical.entrypoints=http"
+      - "traefik.http.routers.infisical.rule=Host(`secrets.${DOMAIN}`)"
+      - "traefik.http.middlewares.infisical-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.infisical.middlewares=infisical-https-redirect"
+      - "traefik.http.routers.infisical-secure.entrypoints=https"
+      - "traefik.http.routers.infisical-secure.rule=Host(`secrets.${DOMAIN}`)"
+      - "traefik.http.routers.infisical-secure.tls=true"
+      - "traefik.http.routers.infisical-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.infisical-secure.service=infisical"
+      - "traefik.http.services.infisical.loadbalancer.server.port=8080"
+    depends_on:
+      - infisical-db
+      - infisical-redis
+    networks:
+      - main
+
+  infisical-db:
+    image: postgres:${POSTGRES_INFISICAL_VERSION:-16-alpine}
+    container_name: infisical-db
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=${INFISICAL_DB_USER:-infisical}
+      - POSTGRES_PASSWORD=${INFISICAL_DB_PASSWORD}
+      - POSTGRES_DB=infisical
+    volumes:
+      - /data/infisical/postgres:/var/lib/postgresql/data
+    labels:
+      - "diun.enable=true"
+    networks:
+      - main
+
+  infisical-redis:
+    image: redis:${REDIS_INFISICAL_VERSION:-alpine}
+    container_name: infisical-redis
+    restart: unless-stopped
+    volumes:
+      - /data/infisical/redis:/data
+    labels:
+      - "diun.enable=true"
+    networks:
+      - main
+
+  borg-ui:
+    image: ainullcode/borg-ui:latest
+    container_name: borg-web-ui
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+    volumes:
+      - /mnt/backup/borg:/data
+      - borg_cache:/home/borg/.cache/borg
+      # Mount specific directories
+      - /home/eshaan:/local/home:rw
+      - /data/immich:/local/immich:ro
+      - /data/opencloud:/local/opencloud:ro
+      # Allow controlling other containers (for database consistency)
+      - /var/run/docker.sock:/var/run/docker.sock:rw
+    environment:
+      - TZ=${TZ:-America/New_York}
+      - PUID=0
+      - PGID=0
+    labels:
+      - "diun.enable=true"
+      - "traefik.enable=true"
+      - "traefik.docker.network=main"
+      - "traefik.http.routers.borg-ui.entrypoints=http"
+      - "traefik.http.routers.borg-ui.rule=Host(`borg.${DOMAIN}`)"
+      - "traefik.http.middlewares.borg-ui-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.borg-ui.middlewares=borg-ui-https-redirect"
+      - "traefik.http.routers.borg-ui-secure.entrypoints=https"
+      - "traefik.http.routers.borg-ui-secure.rule=Host(`borg.${DOMAIN}`)"
+      - "traefik.http.routers.borg-ui-secure.tls=true"
+      - "traefik.http.routers.borg-ui-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.borg-ui-secure.service=borg-ui"
+      - "traefik.http.services.borg-ui.loadbalancer.server.port=8081"
+      # - "traefik.http.routers.borg-ui-secure.middlewares=authelia@file"
+    networks:
+      - main
+
+volumes:
+  borg_cache:
+
+networks:
+  main:
+    external: true
+    name: main
+
+# test edit

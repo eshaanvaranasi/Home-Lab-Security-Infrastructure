@@ -1,0 +1,120 @@
+services:
+  opencloud:
+    image: opencloudeu/opencloud:${OPENCLOUD_VERSION:-5}   # stable prod tag
+    container_name: opencloud
+    restart: unless-stopped
+    environment:
+      # first login: user 'admin' + this password
+      - INITIAL_ADMIN_USERNAME=admin
+      - INITIAL_ADMIN_PASSWORD=Scholar57Heritage08December5
+      - OC_URL=https://cloud.biryani.work
+      - JWT_SECRET=bzxT7CxpR0yna/meP8PGrtS13V7paOm3lW6MhKkmSCWyyAhteSth/W3QzSqakY6F
+      - OCIS_JWT_SECRET=bzxT7CxpR0yna/meP8PGrtS13V7paOm3lW6MhKkmSCWyyAhteSth/W3QzSqakY6F
+      # Belt & suspenders: explicitly trust proxy headers (Traefik already sets them)
+    volumes:
+      - ${OC_CONFIG_DIR}:/etc/opencloud
+      - ${OC_DATA_DIR}:/var/lib/opencloud
+    # OpenCloud listens on 9200; Traefik will route to it via labels
+    expose:
+      - "9200"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy"
+      - "traefik.http.routers.opencloud.rule=Host(`cloud.biryani.work`)"
+      - "traefik.http.routers.opencloud.entrypoints=https"
+      - "traefik.http.routers.opencloud.service=opencloud"
+      - "traefik.http.routers.opencloud.priority=100"
+      - "traefik.http.routers.opencloud.tls.certresolver=porkbun"
+      - "traefik.http.services.opencloud.loadbalancer.server.port=9200"
+      - "traefik.http.services.opencloud.loadbalancer.server.scheme=https"
+      - "traefik.http.services.opencloud.loadbalancer.serversTransport=opencloud-skipverify@file"
+    networks:
+      - proxy
+  immich-server:
+    image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-release}
+    container_name: immich-server
+    restart: unless-stopped
+    command: ['start.sh', 'immich']
+    volumes:
+      - /data/immich/upload:/usr/src/app/upload
+      - /data/immich/library:/usr/src/app/library
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      - DB_HOSTNAME=immich-postgres
+      - DB_USERNAME=${DB_USERNAME:-postgres}
+      - DB_PASSWORD=${IMMICH_DB_PASSWORD:-postgres}
+      - DB_DATABASE_NAME=${DB_DATABASE_NAME:-immich}
+      - REDIS_HOSTNAME=immich-valkey
+      - IMMICH_MACHINE_LEARNING_ENABLED=true
+    ports:
+      - "2283:2283"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=main"
+      - "traefik.http.routers.immich.entrypoints=http"
+      - "traefik.http.routers.immich.rule=Host(`photos.${DOMAIN}`)"
+      - "traefik.http.middlewares.immich-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.immich.middlewares=immich-https-redirect"
+      - "traefik.http.routers.immich-secure.entrypoints=https"
+      - "traefik.http.routers.immich-secure.rule=Host(`photos.${DOMAIN}`)"
+      - "traefik.http.routers.immich-secure.tls=true"
+      - "traefik.http.routers.immich-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.immich-secure.service=immich"
+      - "traefik.http.services.immich.loadbalancer.server.port=2283"
+      # Diun - monitor this image for updates
+      - "diun.enable=true"
+      - "diun.watch_repo=false"
+    depends_on:
+      - immich-valkey
+      - immich-postgres
+    networks:
+      - main
+
+  immich-machine-learning:
+    image: ghcr.io/immich-app/immich-machine-learning:${IMMICH_ML_VERSION:-v1.117.0}
+    container_name: immich-machine-learning
+    restart: unless-stopped
+    volumes:
+      - /data/immich/model-cache:/cache
+    labels:
+      # Diun - monitor this image for updates
+      - "diun.enable=true"
+      - "diun.watch_repo=false"
+    networks:
+      - main
+
+  immich-valkey:
+    image: docker.io/valkey/valkey:${VALKEY_IMMICH_VERSION:-8-bookworm}
+    container_name: immich-valkey
+    restart: unless-stopped
+    labels:
+      # Diun - monitor this image for updates
+      - "diun.enable=true"
+    healthcheck:
+      test: redis-cli ping || exit 1
+    networks:
+      - main
+
+  immich-postgres:
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:41eacbe83eca995561fe43814fd4891e16e39632806253848efaf04d3c8a8b84
+    container_name: immich-postgres
+    restart: unless-stopped
+    environment:
+      - POSTGRES_PASSWORD=${IMMICH_DB_PASSWORD:-postgres}
+      - POSTGRES_USER=${DB_USERNAME:-postgres}
+      - POSTGRES_DB=${DB_DATABASE_NAME:-immich}
+      - POSTGRES_INITDB_ARGS=--data-checksums
+    volumes:
+      - /data/immich/postgres:/var/lib/postgresql/data
+    labels:
+      # Diun - monitor this image for updates
+      - "diun.enable=true"
+    shm_size: 128mb
+    networks:
+      - main
+networks:
+  main:
+    driver: bridge
+  proxy:
+    external: true
+    name: proxy

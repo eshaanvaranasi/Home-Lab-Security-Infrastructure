@@ -1,0 +1,38 @@
+---
+# For configuration options and examples, please see:
+# https://gethomepage.dev/configs/settings/
+
+providers:
+  finnhub: 
+
+title: Eshaan's Homelab
+
+background:
+  image: https://images.unsplash.com/photo-1506318137071-a8bcbf6755dd?q=80&w=2070&auto=format&fit=crop
+  opacity: 0.5
+  blur: sm
+
+theme: dark
+
+layout:
+  Networking:
+    style: row
+    columns: 2
+  Security:
+    style: row
+    columns: 2
+  Management:
+    style: row
+    columns: 3
+  Media:
+    style: row
+    columns: 2
+  Storage:
+    style: row
+    columns: 1
+  Monitoring:
+    style: row
+    columns: 3
+  Development:
+    style: row
+    columns: 2

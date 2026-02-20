@@ -1,0 +1,23 @@
+# Secrets
+.env
+*.env
+
+# Certificates
+*.key
+*.pem
+*.crt
+acme.json
+
+# Data
+**/data/
+**/postgres/
+*.db
+
+# Logs
+*.log
+**/logs/
+
+# Backups
+*.backup
+*.tar.gz
+adguardhome/conf/AdGuardHome.yaml

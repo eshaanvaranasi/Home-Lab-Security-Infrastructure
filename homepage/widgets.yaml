@@ -1,0 +1,36 @@
+---
+# For configuration options and examples, please see:
+# https://gethomepage.dev/configs/info-widgets/
+
+- greeting:
+    text_size: xl
+    text: Welcome back, Eshaan
+
+- datetime:
+    text_size: xl
+    format:
+      timeStyle: short
+      dateStyle: long
+
+- resources:
+    cpu: true
+    memory: true
+    disk: /
+
+- search:
+    provider: duckduckgo
+    target: _blank
+
+- stocks:
+    provider: finnhub
+    cache: 1 
+    watchlist:
+      - META
+      - SOFI
+      - NVDA
+      - AMD
+      - TSM
+      - PANW
+      - COST
+      - LEU
+

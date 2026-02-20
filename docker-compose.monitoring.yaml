@@ -1,0 +1,179 @@
+services:
+
+  uptime-kuma:
+    image: louislam/uptime-kuma:${UPTIME_KUMA_VERSION:-2.0.2}
+    container_name: uptime-kuma
+    restart: unless-stopped
+    expose:
+      - "3001"
+    volumes:
+      - ./uptime-kuma/data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.uptime.entrypoints=https"
+      - "traefik.http.routers.uptime.rule=Host(`uptime.${DOMAIN}`)"
+      - "traefik.http.routers.uptime.tls=true"
+      - "traefik.http.routers.uptime.tls.certresolver=porkbun"
+      - "traefik.http.services.uptime.loadbalancer.server.port=3001"
+      # Diun - monitor this image for updates
+      - "diun.enable=true"
+      - "diun.watch_repo=false"
+    networks:
+      - main
+
+  prometheus:
+    image: prom/prometheus:${PROMETHEUS_VERSION:-v2.54}
+    container_name: prometheus
+    restart: unless-stopped
+    expose:
+      - "9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./prometheus/data:/prometheus
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.prometheus.entrypoints=http"
+      - "traefik.http.routers.prometheus.rule=Host(`prometheus.${DOMAIN}`)"
+      - "traefik.http.middlewares.prometheus-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.prometheus.middlewares=prometheus-https-redirect"
+      - "traefik.http.routers.prometheus-secure.entrypoints=https"
+      - "traefik.http.routers.prometheus-secure.rule=Host(`prometheus.${DOMAIN}`)"
+      - "traefik.http.routers.prometheus-secure.tls=true"
+      - "traefik.http.routers.prometheus-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.prometheus-secure.service=prometheus"
+      - "traefik.http.routers.prometheus-secure.middlewares=authelia@file"
+      - "traefik.http.services.prometheus.loadbalancer.server.port=9090"
+      # Diun - monitor this image for updates
+      - "diun.enable=true"
+      - "diun.watch_repo=false"
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=200h'
+      - '--web.enable-lifecycle'
+    networks:
+      - main
+
+  grafana:
+    image: grafana/grafana:${GRAFANA_VERSION:-11.3}
+    container_name: grafana
+    restart: unless-stopped
+    expose:
+      - "3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH=${GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH}
+      - GF_AUTH_GENERIC_OAUTH_ENABLED=true
+      - GF_AUTH_GENERIC_OAUTH_NAME=Authelia
+      - GF_AUTH_GENERIC_OAUTH_CLIENT_ID=grafana
+      - GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET=${GRAFANA_OIDC_SECRET}
+      - GF_AUTH_GENERIC_OAUTH_SCOPES=openid profile email groups
+      - GF_SERVER_ROOT_URL=https://grafana.biryani.work
+      - GF_SERVER_DOMAIN=grafana.biryani.work
+      - GF_AUTH_GENERIC_OAUTH_AUTH_URL=https://auth.biryani.work/api/oidc/authorization
+      - GF_AUTH_GENERIC_OAUTH_TOKEN_URL=https://auth.biryani.work/api/oidc/token
+      - GF_AUTH_GENERIC_OAUTH_API_URL=https://auth.biryani.work/api/oidc/userinfo
+      - GF_AUTH_SIGNOUT_REDIRECT_URL=https://auth.biryani.work/logout
+      - GF_AUTH_OAUTH_AUTO_LOGIN=false
+      - GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH=contains(groups[*], 'admins') && 'Admin' || 'Viewer'
+    volumes:
+      - ./grafana/data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.grafana.entrypoints=http"
+      - "traefik.http.routers.grafana.rule=Host(`grafana.${DOMAIN}`)"
+      - "traefik.http.middlewares.grafana-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.grafana.middlewares=grafana-https-redirect"
+      - "traefik.http.routers.grafana-secure.entrypoints=https"
+      - "traefik.http.routers.grafana-secure.rule=Host(`grafana.${DOMAIN}`)"
+      - "traefik.http.routers.grafana-secure.tls=true"
+      - "traefik.http.routers.grafana-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.grafana-secure.service=grafana"
+      - "traefik.http.services.grafana.loadbalancer.server.port=3000"
+      # Diun - monitor this image for updates
+      - "diun.enable=true"
+      - "diun.watch_repo=false"
+    depends_on:
+      - prometheus
+    networks:
+      - main
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:${CADVISOR_VERSION:-v0.50.0}
+    container_name: cadvisor
+    restart: unless-stopped
+    expose:
+      - "8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.cadvisor.entrypoints=http"
+      - "traefik.http.routers.cadvisor.rule=Host(`cadvisor.${DOMAIN}`)"
+      - "traefik.http.middlewares.cadvisor-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.cadvisor.middlewares=cadvisor-https-redirect"
+      - "traefik.http.routers.cadvisor-secure.entrypoints=https"
+      - "traefik.http.routers.cadvisor-secure.rule=Host(`cadvisor.${DOMAIN}`)"
+      - "traefik.http.routers.cadvisor-secure.tls=true"
+      - "traefik.http.routers.cadvisor-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.cadvisor-secure.service=cadvisor"
+      - "traefik.http.routers.cadvisor-secure.middlewares=authelia@file"
+      - "traefik.http.services.cadvisor.loadbalancer.server.port=8080"
+      # Diun - monitor this image for updates
+      - "diun.enable=true"
+      - "diun.watch_repo=false"
+    privileged: true
+    devices:
+      - /dev/kmsg
+    networks:
+      - main
+  diun:
+    image: crazymax/diun:${DIUN_VERSION:-4.30.0}
+    container_name: diun
+    restart: unless-stopped
+    command: serve
+    environment:
+      - TZ=America/New_York
+      - LOG_LEVEL=info
+      - LOG_JSON=false
+      # Diun configuration
+      - DIUN_WATCH_WORKERS=20
+      - DIUN_WATCH_SCHEDULE=0 17 * * 5
+      - DIUN_WATCH_JITTER=30s
+      - DIUN_PROVIDERS_DOCKER=true
+      - DIUN_PROVIDERS_DOCKER_WATCHBYDEFAULT=false
+      # Email notifications (using Gmail SMTP)
+      - DIUN_NOTIF_MAIL_HOST=smtp.gmail.com
+      - DIUN_NOTIF_MAIL_PORT=587
+      - DIUN_NOTIF_MAIL_SSL=false
+      - DIUN_NOTIF_MAIL_INSECURESKIPVERIFY=false
+      - DIUN_NOTIF_MAIL_USERNAME=${WT_TO}@gmail.com
+      - DIUN_NOTIF_MAIL_PASSWORD=${WT_APP_PASSWORD}
+      - DIUN_NOTIF_MAIL_FROM=${WT_FROM}
+      - DIUN_NOTIF_MAIL_TO=${WT_TO}@gmail.com
+      # Discord notifications (NEW!)
+      - DIUN_NOTIF_DISCORD_WEBHOOKURL=${DISCORD_WEBHOOK_URL}
+      - DIUN_NOTIF_DISCORD_MENTIONS=${DISCORD_MENTIONS:-}
+      - DIUN_NOTIF_DISCORD_TIMEOUT=10s
+    volumes:
+      - ./diun/data:/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    labels:
+      - "traefik.enable=false"
+      - "diun.enable=true"
+    networks:
+      - main
+networks:
+  main:
+    name: main
+    driver: bridge

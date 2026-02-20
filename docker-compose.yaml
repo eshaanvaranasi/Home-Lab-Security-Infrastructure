@@ -1,0 +1,526 @@
+services:
+  adguardhome:
+    image: adguard/adguardhome:${ADGUARD_VERSION:-v0.108.0-b.76}
+    container_name: adguardhome
+    restart: unless-stopped
+    ports:
+      - "53:53/tcp"
+      - "53:53/udp"
+    expose:
+      - "3000"
+    volumes:
+      - ./adguardhome/work:/opt/adguardhome/work
+      - ./adguardhome/conf:/opt/adguardhome/conf
+      - ./adguardhome/certs:/certs:ro
+    labels:
+      - "traefik.enable=true"
+      # HTTP to HTTPS redirect
+      - "traefik.http.routers.adguard.entrypoints=http"
+      - "traefik.http.routers.adguard.rule=Host(`adguard.${DOMAIN}`)"
+      - "traefik.http.middlewares.adguard-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.adguard.middlewares=adguard-https-redirect"
+      # HTTPS router
+      - "traefik.http.routers.adguard-secure.entrypoints=https"
+      - "traefik.http.routers.adguard-secure.rule=Host(`adguard.${DOMAIN}`)"
+      - "traefik.http.routers.adguard-secure.tls=true"
+      - "traefik.http.routers.adguard-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.adguard-secure.service=adguard"
+      - "traefik.http.services.adguard.loadbalancer.server.port=3000"
+    networks:
+      - main
+
+  traefik:
+    image: traefik:${TRAEFIK_VERSION:-v3.6.1}
+    container_name: traefik
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8080:8080"
+    environment:
+      - TZ=${TZ:-America/New_York}
+      - PORKBUN_BASE_URL=https://api-ipv4.porkbun.com/api/json/v3
+      - PORKBUN_API_KEY=${PORKBUN_API_KEY}
+      - PORKBUN_SECRET_API_KEY=${PORKBUN_SECRET_API_KEY}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/traefik.yaml:/traefik.yaml:ro
+      - ./traefik/traefik-dynamic.yaml:/traefik-dynamic.yaml:ro
+      - ./traefik/certs:/etc/traefik/certs:ro
+      - ./traefik/logs:/var/log/traefik
+      - ./traefik/letsencrypt:/letsencrypt
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.traefik.entrypoints=http"
+      - "traefik.http.routers.traefik.rule=Host(`traefik.${DOMAIN}`)"
+      - "traefik.http.middlewares.traefik-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.sslheader.headers.customrequestheaders.X-Forwarded-Proto=https"
+      - "traefik.http.routers.traefik.middlewares=traefik-https-redirect"
+      - "traefik.http.routers.traefik-secure.entrypoints=https"
+      - "traefik.http.routers.traefik-secure.rule=Host(`traefik.${DOMAIN}`)"
+      - "traefik.http.routers.traefik-secure.tls=true"
+      - "traefik.http.routers.traefik-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.traefik-secure.service=api@internal"
+      - "traefik.http.routers.traefik-secure.middlewares=authelia@file"
+    networks:
+      - main
+      - proxy
+
+  authelia:
+    image: ghcr.io/authelia/authelia:${AUTHELIA_VERSION:-4.39.13}
+    container_name: authelia
+    restart: unless-stopped
+    expose:
+      - "9091"
+    volumes:
+      - /home/eshaan/authelia:/config
+    environment:
+      - TZ=${TZ:-America/New_York}
+      - AUTHELIA_JWT_SECRET=${AUTHELIA_JWT_SECRET}
+      - AUTHELIA_SESSION_SECRET=${AUTHELIA_SESSION_SECRET}
+      - AUTHELIA_STORAGE_ENCRYPTION_KEY=${AUTHELIA_STORAGE_ENCRYPTION_KEY}
+      - AUTHELIA_OIDC_HMAC_SECRET=${AUTHELIA_OIDC_HMAC_SECRET}
+    labels:
+      - "traefik.enable=true"
+      # HTTP to HTTPS redirect
+      - "traefik.http.routers.authelia.entrypoints=http"
+      - "traefik.http.routers.authelia.rule=Host(`auth.${DOMAIN}`)"
+      - "traefik.http.middlewares.authelia-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.authelia.middlewares=authelia-https-redirect"
+      # HTTPS router
+      - "traefik.http.routers.authelia-secure.entrypoints=https"
+      - "traefik.http.routers.authelia-secure.rule=Host(`auth.${DOMAIN}`)"
+      - "traefik.http.routers.authelia-secure.tls=true"
+      - "traefik.http.routers.authelia-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.authelia-secure.service=authelia"
+      - "traefik.http.services.authelia.loadbalancer.server.port=9091"
+    networks:
+      - main
+
+  homepage:
+    image: ghcr.io/gethomepage/homepage:latest
+    container_name: homepage
+    restart: unless-stopped
+    expose:
+      - "3000"
+    volumes:
+      - ./homepage/config:/app/config
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      - PUID=1000
+      - PGID=988
+      - TZ=America/New_York
+      - HOMEPAGE_ALLOWED_HOSTS=home.${DOMAIN}
+      - HOMEPAGE_VAR_ADGUARD_PASSWORD=${ADGUARD_PASSWORD}
+      - HOMEPAGE_VAR_ADGUARD_USERNAME=${ADGUARD_USERNAME:-admin}
+      - HOMEPAGE_VAR_GRAFANA_USERNAME=${GRAFANA_USER:-admin}
+      - HOMEPAGE_VAR_GRAFANA_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - HOMEPAGE_VAR_IMMICH_API_KEY=${IMMICH_API_KEY}
+      - HOMEPAGE_VAR_GITEA_API_KEY=${GITEA_API_KEY}
+      - HOMEPAGE_PROXY_DISABLE_IPV6=true
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.homepage.entrypoints=https"
+      - "traefik.http.routers.homepage.rule=Host(`home.${DOMAIN}`)"
+      - "traefik.http.routers.homepage.tls=true"
+      - "traefik.http.routers.homepage.tls.certresolver=porkbun"
+      - "traefik.http.services.homepage.loadbalancer.server.port=3000"
+    networks:
+      - main
+
+
+
+  portainer:
+    image: portainer/portainer-ce:${PORTAINER_VERSION:-2.21.4}
+    container_name: portainer
+    restart: unless-stopped
+    expose:
+      - "9443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./portainer/data:/data
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.portainer.entrypoints=https"
+      - "traefik.http.routers.portainer.rule=Host(`portainer.${DOMAIN}`)"
+      - "traefik.http.routers.portainer.tls=true"
+      - "traefik.http.routers.portainer.tls.certresolver=porkbun"
+      - "traefik.http.services.portainer.loadbalancer.server.port=9443"
+      - "traefik.http.services.portainer.loadbalancer.server.scheme=https"
+      - "traefik.http.services.portainer.loadbalancer.serverstransport=portainer-skipverify@file"
+    networks:
+      - main
+
+  immich-server:
+    image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-2.2.3}
+    container_name: immich-server
+    restart: unless-stopped
+    command: ['start.sh', 'immich']
+    volumes:
+      - /data/immich/upload:/usr/src/app/upload
+      - /data/immich/library:/usr/src/app/library
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      - DB_HOSTNAME=immich-postgres
+      - DB_USERNAME=${DB_USERNAME:-postgres}
+      - DB_PASSWORD=${IMMICH_DB_PASSWORD:-postgres}
+      - DB_DATABASE_NAME=${DB_DATABASE_NAME:-immich}
+      - REDIS_HOSTNAME=immich-valkey
+      - IMMICH_MACHINE_LEARNING_ENABLED=true
+    ports:
+      - "2283:2283"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.immich.entrypoints=http"
+      - "traefik.http.routers.immich.rule=Host(`photos.${DOMAIN}`)"
+      - "traefik.http.middlewares.immich-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.immich.middlewares=immich-https-redirect"
+      - "traefik.http.routers.immich-secure.entrypoints=https"
+      - "traefik.http.routers.immich-secure.rule=Host(`photos.${DOMAIN}`)"
+      - "traefik.http.routers.immich-secure.tls=true"
+      - "traefik.http.routers.immich-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.immich-secure.service=immich"
+      - "traefik.http.services.immich.loadbalancer.server.port=2283"
+    depends_on:
+      - immich-valkey
+      - immich-postgres
+    networks:
+      - main
+
+  immich-machine-learning:
+    image: ghcr.io/immich-app/immich-machine-learning:${IMMICH_ML_VERSION:-v1.117.0}
+    container_name: immich-machine-learning
+    restart: unless-stopped
+    volumes:
+      - /data/immich/model-cache:/cache
+    labels:
+      - "diun.watch_repo=false"
+    networks:
+      - main
+
+  immich-valkey:
+    image: docker.io/valkey/valkey:${VALKEY_IMMICH_VERSION:-8-bookworm}
+    container_name: immich-valkey
+    restart: unless-stopped
+    labels:
+      # Diun - monitor this image for updates
+      - "diun.enable=true"
+    healthcheck:
+      test: redis-cli ping || exit 1
+    networks:
+      - main
+
+  immich-postgres:
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:41eacbe83eca995561fe43814fd4891e16e39632806253848efaf04d3c8a8b84
+    container_name: immich-postgres
+    restart: unless-stopped
+    environment:
+      - POSTGRES_PASSWORD=${IMMICH_DB_PASSWORD:-postgres}
+      - POSTGRES_USER=${DB_USERNAME:-postgres}
+      - POSTGRES_DB=${DB_DATABASE_NAME:-immich}
+      - POSTGRES_INITDB_ARGS=--data-checksums
+    volumes:
+      - /data/immich/postgres:/var/lib/postgresql/data
+    labels:
+      # Diun - monitor this image for updates
+      - "diun.enable=true"
+    shm_size: 128mb
+    networks:
+      - main
+  
+  immich-kiosk:
+    image: ghcr.io/damongolding/immich-kiosk:latest
+    container_name: immich-kiosk
+    restart: unless-stopped
+    tty: true
+    volumes:
+      - ./immich-kiosk/config:/config
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      - TZ=${TZ:-America/New_York}
+      - LANG=en_US.UTF-8
+      # Immich connection (internal via Docker network)
+      - KIOSK_IMMICH_URL=http://immich-server:2283
+      - KIOSK_IMMICH_API_KEY=${KIOSK_IMMICH_API_KEY}
+      - KIOSK_BEHIND_PROXY=true
+    # no host port, everything through Traefik
+    # ports:
+    #   - "2284:3000"
+    labels:
+      - "traefik.enable=true"
+      # HTTP -> HTTPS redirect
+      - "traefik.http.routers.immich-kiosk.entrypoints=http"
+      - "traefik.http.routers.immich-kiosk.rule=Host(`kiosk.${DOMAIN}`)"
+      - "traefik.http.middlewares.immich-kiosk-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.immich-kiosk.middlewares=immich-kiosk-https-redirect"
+      # HTTPS router
+      - "traefik.http.routers.immich-kiosk-secure.entrypoints=https"
+      - "traefik.http.routers.immich-kiosk-secure.rule=Host(`kiosk.${DOMAIN}`)"
+      - "traefik.http.routers.immich-kiosk-secure.tls=true"
+      - "traefik.http.routers.immich-kiosk-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.immich-kiosk-secure.service=immich-kiosk"
+      # Service -> container port 3000
+      - "traefik.http.services.immich-kiosk.loadbalancer.server.port=3000"
+    networks:
+      - main
+
+
+  opencloud:
+    image: opencloudeu/opencloud-rolling:${OPENCLOUD_VERSION:-5}   # stable prod tag
+    container_name: opencloud
+    restart: unless-stopped
+    environment:
+      # first login: user 'admin' + this password
+      - INITIAL_ADMIN_USERNAME=admin
+      - INITIAL_ADMIN_PASSWORD=${OC_INITIAL_ADMIN_PASSWORD}
+      - OC_URL=https://cloud.biryani.work
+      - JWT_SECRET=${OC_JWT_SECRET}
+      - OCIS_JWT_SECRET=${OC_OCIS_JWT_SECRET}
+      # Belt & suspenders: explicitly trust proxy headers (Traefik already sets them)
+    volumes:
+      - ${OC_CONFIG_DIR}:/etc/opencloud
+      - ${OC_DATA_DIR}:/var/lib/opencloud
+    # OpenCloud listens on 9200; Traefik will route to it via labels
+    expose:
+      - "9200"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy"
+      - "traefik.http.routers.opencloud.rule=Host(`cloud.biryani.work`)"
+      - "traefik.http.routers.opencloud.entrypoints=https"
+      - "traefik.http.routers.opencloud.service=opencloud"
+      - "traefik.http.routers.opencloud.priority=100"
+      - "traefik.http.routers.opencloud.tls.certresolver=porkbun"
+      - "traefik.http.services.opencloud.loadbalancer.server.port=9200"
+      - "traefik.http.services.opencloud.loadbalancer.server.scheme=https"
+      - "traefik.http.services.opencloud.loadbalancer.serversTransport=opencloud-skipverify@file"
+    networks:
+      - proxy
+
+
+  uptime-kuma:
+    image: louislam/uptime-kuma:${UPTIME_KUMA_VERSION:-2.0.2}
+    container_name: uptime-kuma
+    restart: unless-stopped
+    expose:
+      - "3001"
+    volumes:
+      - ./uptime-kuma/data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.uptime.entrypoints=https"
+      - "traefik.http.routers.uptime.rule=Host(`uptime.${DOMAIN}`)"
+      - "traefik.http.routers.uptime.tls=true"
+      - "traefik.http.routers.uptime.tls.certresolver=porkbun"
+      - "traefik.http.services.uptime.loadbalancer.server.port=3001"
+    networks:
+      - main
+
+  prometheus:
+    image: prom/prometheus:${PROMETHEUS_VERSION:-v2.54}
+    container_name: prometheus
+    restart: unless-stopped
+    expose:
+      - "9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./prometheus/data:/prometheus
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.prometheus.entrypoints=http"
+      - "traefik.http.routers.prometheus.rule=Host(`prometheus.${DOMAIN}`)"
+      - "traefik.http.middlewares.prometheus-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.prometheus.middlewares=prometheus-https-redirect"
+      - "traefik.http.routers.prometheus-secure.entrypoints=https"
+      - "traefik.http.routers.prometheus-secure.rule=Host(`prometheus.${DOMAIN}`)"
+      - "traefik.http.routers.prometheus-secure.tls=true"
+      - "traefik.http.routers.prometheus-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.prometheus-secure.service=prometheus"
+      - "traefik.http.routers.prometheus-secure.middlewares=authelia@file"
+      - "traefik.http.services.prometheus.loadbalancer.server.port=9090"
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=200h'
+      - '--web.enable-lifecycle'
+    networks:
+      - main
+
+  grafana:
+    image: grafana/grafana:${GRAFANA_VERSION:-11.3}
+    container_name: grafana
+    restart: unless-stopped
+    expose:
+      - "3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH=${GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH}
+      - GF_AUTH_GENERIC_OAUTH_ENABLED=true
+      - GF_AUTH_GENERIC_OAUTH_NAME=Authelia
+      - GF_AUTH_GENERIC_OAUTH_CLIENT_ID=grafana
+      - GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET=${GRAFANA_OIDC_SECRET}
+      - GF_AUTH_GENERIC_OAUTH_SCOPES=openid profile email groups
+      - GF_SERVER_ROOT_URL=https://grafana.biryani.work
+      - GF_SERVER_DOMAIN=grafana.biryani.work
+      - GF_AUTH_GENERIC_OAUTH_AUTH_URL=https://auth.biryani.work/api/oidc/authorization
+      - GF_AUTH_GENERIC_OAUTH_TOKEN_URL=https://auth.biryani.work/api/oidc/token
+      - GF_AUTH_GENERIC_OAUTH_API_URL=https://auth.biryani.work/api/oidc/userinfo
+      - GF_AUTH_SIGNOUT_REDIRECT_URL=https://auth.biryani.work/logout
+      - GF_AUTH_OAUTH_AUTO_LOGIN=false
+      - GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH=contains(groups[*], 'admins') && 'Admin' || 'Viewer'
+    volumes:
+      - ./grafana/data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.grafana.entrypoints=http"
+      - "traefik.http.routers.grafana.rule=Host(`grafana.${DOMAIN}`)"
+      - "traefik.http.middlewares.grafana-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.grafana.middlewares=grafana-https-redirect"
+      - "traefik.http.routers.grafana-secure.entrypoints=https"
+      - "traefik.http.routers.grafana-secure.rule=Host(`grafana.${DOMAIN}`)"
+      - "traefik.http.routers.grafana-secure.tls=true"
+      - "traefik.http.routers.grafana-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.grafana-secure.service=grafana"
+      - "traefik.http.services.grafana.loadbalancer.server.port=3000"
+    depends_on:
+      - prometheus
+    networks:
+      - main
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:${CADVISOR_VERSION:-v0.50.0}
+    container_name: cadvisor
+    restart: unless-stopped
+    expose:
+      - "8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.cadvisor.entrypoints=http"
+      - "traefik.http.routers.cadvisor.rule=Host(`cadvisor.${DOMAIN}`)"
+      - "traefik.http.middlewares.cadvisor-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.cadvisor.middlewares=cadvisor-https-redirect"
+      - "traefik.http.routers.cadvisor-secure.entrypoints=https"
+      - "traefik.http.routers.cadvisor-secure.rule=Host(`cadvisor.${DOMAIN}`)"
+      - "traefik.http.routers.cadvisor-secure.tls=true"
+      - "traefik.http.routers.cadvisor-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.cadvisor-secure.service=cadvisor"
+      - "traefik.http.routers.cadvisor-secure.middlewares=authelia@file"
+      - "traefik.http.services.cadvisor.loadbalancer.server.port=8080"
+      # Diun - monitor this image for updates
+      - "diun.enable=true"
+      - "diun.watch_repo=false"
+    privileged: true
+    devices:
+      - /dev/kmsg
+    networks:
+      - main
+
+
+  speedtest-tracker:
+    image: lscr.io/linuxserver/speedtest-tracker:latest
+    container_name: speedtest-tracker
+    restart: unless-stopped
+    expose:
+      - "80"
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=America/New_York
+      - APP_KEY=${SPEEDTEST_APP_KEY}
+      - APP_URL=https://speedtest${DOMAIN}
+      - DB_CONNECTION=sqlite
+      - SPEEDTEST_SCHEDULE=0 * * * *        # run every hour
+      - SPEEDTEST_SERVERS=                  # optional: comma-separated IDs
+      - DISPLAY_TIMEZONE=America/New_York   # optional
+      - PRUNE_RESULTS_OLDER_THAN=7          # 0 = keep forever
+    volumes:
+      - ./speedtest-tracker/data:/config
+    labels:
+      - "traefik.enable=true"
+      # HTTP -> HTTPS redirect (like homarr)
+      - "traefik.http.routers.speedtest.entrypoints=http"
+      - "traefik.http.routers.speedtest.rule=Host(`speedtest.${DOMAIN}`)"
+      - "traefik.http.middlewares.speedtest-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.speedtest.middlewares=speedtest-https-redirect"
+      # HTTPS router with Porkbun LE
+      - "traefik.http.routers.speedtest-secure.entrypoints=https"
+      - "traefik.http.routers.speedtest-secure.rule=Host(`speedtest.${DOMAIN}`)"
+      - "traefik.http.routers.speedtest-secure.tls=true"
+      - "traefik.http.routers.speedtest-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.speedtest-secure.service=speedtest-tracker"
+      # Internal container port
+      - "traefik.http.services.speedtest-tracker.loadbalancer.server.port=80"
+    networks:
+      - main
+      
+  isponsorblocktv:
+    image: ghcr.io/dmunozv04/isponsorblocktv
+    container_name: isponsorblocktv
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - /data/isponsorblocktv:/app/data
+
+  arcane:
+    image: ghcr.io/getarcaneapp/arcane:latest
+    container_name: arcane
+    restart: unless-stopped
+    expose:
+      - "3552"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - arcane-data:/app/data
+      - /home/eshaan:/home/eshaan
+    environment:
+      - APP_URL=https://arcane.${DOMAIN}
+      - PUID=1000
+      - PGID=1000
+      - PROJECTS_DIRECTORY=/home/eshaan
+      - ENCRYPTION_KEY=${ARCANE_ENCRYPTION_KEY}
+      - JWT_SECRET=${ARCANE_JWT_SECRET}
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=main"
+      # HTTP to HTTPS redirect
+      - "traefik.http.routers.arcane.entrypoints=http"
+      - "traefik.http.routers.arcane.rule=Host(`arcane.${DOMAIN}`)"
+      - "traefik.http.middlewares.arcane-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.arcane.middlewares=arcane-https-redirect"
+      # HTTPS router
+      - "traefik.http.routers.arcane-secure.entrypoints=https"
+      - "traefik.http.routers.arcane-secure.rule=Host(`arcane.${DOMAIN}`)"
+      - "traefik.http.routers.arcane-secure.tls=true"
+      - "traefik.http.routers.arcane-secure.tls.certresolver=porkbun"
+      - "traefik.http.routers.arcane-secure.service=arcane"
+      - "traefik.http.services.arcane.loadbalancer.server.port=3552"
+    networks:
+      - main
+
+volumes:
+  arcane-data:
+
+networks:
+  main:
+    external: true
+    name: main
+  proxy:
+    external: true
+    name: proxy
+
